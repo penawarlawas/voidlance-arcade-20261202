@@ -1,53 +1,117 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+import { FIELD } from './config.js';
 
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
+export const ACTION_RESTART = 4;
+export const ACTION_DASH = 8;
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+const TRACKED = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Space', 'ShiftLeft', 'ShiftRight', 'Enter', 'KeyR', 'KeyP', 'Escape',
+]);
 
-export function createInput(target) {
-  let left = false;
-  let right = false;
+export function createInput(canvas) {
+  const state = {
+    left: false, right: false, up: false, down: false,
+    fire: false, dash: false,
+    mouse: { x: FIELD.width / 2, y: FIELD.height / 2, down: false },
+  };
+  const pressed = new Set();
   let actions = 0;
 
-  window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
+  function refresh() {
+    state.left = pressed.has('KeyA') || pressed.has('ArrowLeft');
+    state.right = pressed.has('KeyD') || pressed.has('ArrowRight');
+    state.up = pressed.has('KeyW') || pressed.has('ArrowUp');
+    state.down = pressed.has('KeyS') || pressed.has('ArrowDown');
+    state.fire = pressed.has('Space') || state.mouse.down;
+    state.dash = pressed.has('ShiftLeft') || pressed.has('ShiftRight');
+  }
+
+  function keydown(event) {
+    if (!TRACKED.has(event.code)) return;
     event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
+    if (!event.repeat) {
+      if (event.code === 'Enter' || event.code === 'Space') actions |= ACTION_CONFIRM;
+      if (event.code === 'KeyP' || event.code === 'Escape') actions |= ACTION_PAUSE;
+      if (event.code === 'KeyR') actions |= ACTION_RESTART;
+      if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') actions |= ACTION_DASH;
+    }
+    pressed.add(event.code);
+    refresh();
+  }
+
+  function keyup(event) {
+    if (!TRACKED.has(event.code)) return;
+    event.preventDefault();
+    pressed.delete(event.code);
+    refresh();
+  }
+
+  function position(event) {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    state.mouse.x = (event.clientX - rect.left) * FIELD.width / rect.width;
+    state.mouse.y = (event.clientY - rect.top) * FIELD.height / rect.height;
+  }
+
+  function pointermove(event) {
+    position(event);
+  }
+
+  function pointerdown(event) {
+    if (event.button !== 0) return;
+    position(event);
+    state.mouse.down = true;
+    state.fire = true;
     actions |= ACTION_CONFIRM;
-  });
+    canvas.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  }
+
+  function pointerup(event) {
+    if (event.button !== 0) return;
+    state.mouse.down = false;
+    state.fire = pressed.has('Space');
+  }
+
+  function contextmenu(event) {
+    event.preventDefault();
+  }
+
+  function blur() {
+    pressed.clear();
+    state.mouse.down = false;
+    refresh();
+  }
+
+  window.addEventListener('keydown', keydown);
+  window.addEventListener('keyup', keyup);
+  window.addEventListener('blur', blur);
+  canvas.addEventListener('pointermove', pointermove);
+  canvas.addEventListener('pointerdown', pointerdown);
+  window.addEventListener('pointerup', pointerup);
+  canvas.addEventListener('contextmenu', contextmenu);
 
   return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
+    state,
+    ACTION_CONFIRM,
+    ACTION_PAUSE,
+    ACTION_RESTART,
+    ACTION_DASH,
     takeActions() {
-      const taken = actions;
+      const value = actions;
       actions = 0;
-      return taken;
+      return value;
+    },
+    destroy() {
+      window.removeEventListener('keydown', keydown);
+      window.removeEventListener('keyup', keyup);
+      window.removeEventListener('blur', blur);
+      canvas.removeEventListener('pointermove', pointermove);
+      canvas.removeEventListener('pointerdown', pointerdown);
+      window.removeEventListener('pointerup', pointerup);
+      canvas.removeEventListener('contextmenu', contextmenu);
     },
   };
 }
